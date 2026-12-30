@@ -75,6 +75,11 @@ function friendlyError(e) {
     'auth/unauthorized-continue-uri': "This web address isn't allowed for sign-in links yet. Add it under Authentication → Settings → Authorized domains in Firebase.",
     'auth/operation-not-allowed': "That sign-in method isn't turned on in Firebase yet.",
     'auth/quota-exceeded': 'Too many sign-in emails were sent today. Try again tomorrow, or use a password.',
+    'auth/requires-recent-login': 'For safety, sign out, sign back in, then delete your account within a few minutes.',
+    'auth/user-mismatch': "That's a different Google account. Choose the one you're signed in with.",
+    'auth/popup-closed-by-user': 'The Google window was closed before you finished. Try again.',
+    'delete-password': "That password isn't right. Nothing was deleted.",
+    'delete-rules': "Account deletion isn't turned on in Firebase yet. Nothing was deleted. The site owner needs to publish the latest database rules.",
     'auth/popup-blocked': 'Your browser blocked the Google window. Allow pop-ups for this site, then try again.',
     'auth/account-exists-with-different-credential': 'That email already signs in with a password. Use email and password instead.',
     'auth/unauthorized-domain': "This web address isn't allowed to sign in yet. Add it under Authentication → Settings → Authorized domains in Firebase.",
@@ -685,12 +690,44 @@ const actions = {
     openDialog({
       title: 'Account',
       body: `<div class="account">${avatar(state.user.name, 'avatar-xl')}<div><strong>${esc(state.user.name)}</strong><p class="muted">${esc(state.user.email)}</p></div></div>
-        ${DEMO ? '<p class="demo-note">Demo mode: everything is saved in this browser only.</p>' : ''}`,
+        ${DEMO ? '<p class="demo-note">Demo mode: everything is saved in this browser only.</p>' : ''}
+        <button type="button" class="btn btn-danger-ghost account-delete" data-delete-account>${I.trash}Delete account</button>`,
       extra: DEMO ? '<button type="button" class="btn btn-danger-ghost" data-reset>Reset demo</button>' : '',
       submit: 'Sign out',
       onSubmit: async () => { closeList(); location.hash = '#/'; await backend.signOut(); },
       onOpen: (form) => {
+        form.querySelector('[data-delete-account]').addEventListener('click', () => { dlg.close(); actions['delete-account'](); });
         form.querySelector('[data-reset]')?.addEventListener('click', async () => { dlg.close(); await backend.resetDemo(); location.hash = '#/'; });
+      },
+    });
+  },
+
+  async 'delete-account'() {
+    let check;
+    try { check = await backend.deleteCheck(); } catch (e) { toast(friendlyError(e)); return; }
+    const owned = state.lists.filter((l) => l.ownerId === state.user.uid);
+    const joined = state.lists.length - owned.length;
+    const others = (l) => l.memberIds.length - 1;
+    openDialog({
+      title: 'Delete your account?',
+      body: `<p class="dlg-text">This deletes your account and profile. It can't be undone.</p>
+        ${owned.length ? `<p class="dlg-text">These lists are yours, so they get deleted for everyone on them:</p>
+          <ul class="delete-lists">${owned.map((l) => `<li><strong>${esc(l.name)}</strong>${others(l) ? `<span>${others(l)} other ${others(l) === 1 ? 'person loses' : 'people lose'} it</span>` : ''}</li>`).join('')}</ul>` : ''}
+        ${joined ? `<p class="dlg-text">You'll also leave ${joined} ${joined === 1 ? 'list' : 'lists'} other people made. Those stay, and your name stays on things you already added or picked up there.</p>` : ''}
+        ${check === 'password' ? `<label class="field"><span class="label">Your password</span><input class="input" name="password" type="password" autocomplete="current-password" required>
+          <span class="hint">No password because you use email links? Sign out, sign back in with a new link, then come straight back here.</span></label>` : ''}
+        ${check === 'google' ? '<p class="dlg-text">Google will ask you to confirm it\'s you.</p>' : ''}
+        <label class="field"><span class="label">Type DELETE to confirm</span><input class="input" name="confirm" required pattern="\\s*[Dd][Ee][Ll][Ee][Tt][Ee]\\s*" title="Type the word DELETE" autocomplete="off" autocapitalize="characters"></label>`,
+      submit: 'Delete account',
+      danger: true,
+      onSubmit: async (fd) => {
+        closeList();
+        location.hash = '#/';
+        await backend.deleteAccount(String(fd.get('password') || ''));
+        state.drafts = {};
+        state.authMode = 'signin';
+        render();
+        toast('Your account was deleted.');
       },
     });
   },

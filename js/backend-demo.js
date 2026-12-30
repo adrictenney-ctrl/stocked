@@ -145,6 +145,23 @@ export function createDemoBackend() {
 
     async signOut() { db.session = null; commit(); emitAuth(); },
 
+    async deleteCheck() { return 'none'; },
+    async deleteAccount() {
+      await wait();
+      const uid = db.session;
+      for (const l of Object.values(db.lists)) {
+        if (l.ownerId === uid) {
+          for (const c of ['lists', 'items', 'shopping', 'counts']) delete db[c][l.id];
+        } else if (l.memberIds.includes(uid)) {
+          delete l.members[uid];
+          l.memberIds = l.memberIds.filter((x) => x !== uid);
+        }
+      }
+      delete db.users[uid];
+      db.session = null;
+      commit(); emitAuth();
+    },
+
     async resetDemo() { localStorage.removeItem(KEY); db = blank(); commit(); emitAuth(); },
 
     watchMyLists(uid, cb) {

@@ -5,9 +5,10 @@ import {
   onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword,
   signOut, updateProfile, GoogleAuthProvider, signInWithPopup,
   sendSignInLinkToEmail, isSignInWithEmailLink, signInWithEmailLink,
+  deleteUser, reauthenticateWithCredential, reauthenticateWithPopup, EmailAuthProvider,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import {
-  getFirestore, collection, doc, addDoc, setDoc, updateDoc, getDocs, onSnapshot, query, where,
+  getFirestore, collection, doc, addDoc, setDoc, updateDoc, deleteDoc, getDocs, getDocsFromServer, onSnapshot, query, where,
   orderBy, limit, writeBatch, serverTimestamp, arrayUnion, arrayRemove, deleteField, increment,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
@@ -40,6 +41,27 @@ export function createFirebaseBackend(config) {
     await setDoc(doc(db, 'users', u.uid), {
       name: name || u.displayName || u.email.split('@')[0], email: u.email, emailLower: lower(u.email),
     }, { merge: true });
+  }
+
+  async function deleteList(listId) {
+    const batch = writeBatch(db);
+    for (const name of ['items', 'shopping', 'counts']) {
+      (await getDocs(sub(listId, name))).forEach((d) => batch.delete(d.ref));
+    }
+    batch.delete(listRef(listId));
+    await batch.commit();
+  }
+  function removeMember(listId, uid) {
+    return updateDoc(listRef(listId), { [`members.${uid}`]: deleteField(), memberIds: arrayRemove(uid) });
+  }
+
+  // Firebase only deletes an account within 5 minutes of signing in, so older sign-ins must prove who they are.
+  // maxMinutes stays under 5 to leave time for the deletion itself.
+  async function reauthMethod(maxMinutes) {
+    const u = auth.currentUser;
+    const { authTime } = await u.getIdTokenResult();
+    if (Date.now() - Date.parse(authTime) < maxMinutes * 60e3) return 'none';
+    return u.providerData.some((p) => p.providerId === 'google.com') ? 'google' : 'password';
   }
 
   return {
@@ -94,6 +116,30 @@ export function createFirebaseBackend(config) {
 
     signOut() { return signOut(auth); },
 
+    // How the person has to confirm before deleting: 'none' (just signed in), 'google' or 'password'.
+    deleteCheck() { return reauthMethod(2); },
+
+    async deleteAccount(password) {
+      const u = auth.currentUser;
+      const method = await reauthMethod(4);
+      if (method === 'google') {
+        const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ login_hint: u.email });
+        await reauthenticateWithPopup(u, provider);
+      } else if (method === 'password') {
+        if (!password) throw err('auth/requires-recent-login');
+        try { await reauthenticateWithCredential(u, EmailAuthProvider.credential(u.email, password)); }
+        catch (e) { throw ['auth/invalid-credential', 'auth/wrong-password'].includes(e.code) ? err('delete-password') : e; }
+      }
+      const mine = docs(await getDocsFromServer(query(collection(db, 'lists'), where('memberIds', 'array-contains', u.uid))));
+      // Profile first: if the published rules don't allow deleting yet, stop before any list is touched.
+      try { await deleteDoc(doc(db, 'users', u.uid)); }
+      catch (e) { throw e.code === 'permission-denied' ? err('delete-rules') : e; }
+      for (const l of mine) await (l.ownerId === u.uid ? deleteList(l.id) : removeMember(l.id, u.uid));
+      await deleteUser(u);
+      try { localStorage.removeItem(LINK_KEY); } catch {}
+    },
+
     watchMyLists(uid, cb, onErr) {
       const q = query(collection(db, 'lists'), where('memberIds', 'array-contains', uid));
       return onSnapshot(q, (qs) => cb(docs(qs).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))), onErr);
@@ -118,14 +164,7 @@ export function createFirebaseBackend(config) {
       return ref.id;
     },
     updateList(listId, patch) { return updateDoc(listRef(listId), patch); },
-    async deleteList(listId) {
-      const batch = writeBatch(db);
-      for (const name of ['items', 'shopping', 'counts']) {
-        (await getDocs(sub(listId, name))).forEach((d) => batch.delete(d.ref));
-      }
-      batch.delete(listRef(listId));
-      await batch.commit();
-    },
+    deleteList,
 
     async addMemberByEmail(listId, email, role) {
       const qs = await getDocs(query(collection(db, 'users'), where('emailLower', '==', lower(email)), limit(1)));
@@ -138,9 +177,7 @@ export function createFirebaseBackend(config) {
       return u;
     },
     setMemberRole(listId, uid, role) { return updateDoc(listRef(listId), { [`members.${uid}.role`]: role }); },
-    removeMember(listId, uid) {
-      return updateDoc(listRef(listId), { [`members.${uid}`]: deleteField(), memberIds: arrayRemove(uid) });
-    },
+    removeMember,
 
     addItem(listId, item) { return addDoc(sub(listId, 'items'), { ...item, createdAt: serverTimestamp() }); },
     updateItem(listId, itemId, patch) { return updateDoc(doc(db, 'lists', listId, 'items', itemId), patch); },

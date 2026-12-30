@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// Larder security rules.
+// Stocked security rules.
 // Roles live on each list doc: lists/{listId}.members[uid].role = 'manager' | 'stocker' | 'shopper'
 //   manager: everything (the list's creator is always a manager)
 //   stocker: edit pantry items, take the weekly count
@@ -19,7 +19,8 @@ service cloud.firestore {
       allow read: if signedIn();
       allow create, update: if signedIn() && request.auth.uid == uid
         && request.resource.data.emailLower == request.auth.token.email.lower();
-      allow delete: if false;
+      // People can delete their own profile when they delete their account.
+      allow delete: if signedIn() && request.auth.uid == uid;
     }
 
     match /lists/{listId} {
@@ -50,6 +51,8 @@ service cloud.firestore {
           && changed().hasOnly(['members', 'memberIds'])
           && request.resource.data.memberIds.toSet() == resource.data.memberIds.toSet().difference([request.auth.uid].toSet())
           && !(request.auth.uid in request.resource.data.members)
+          // Leaving can't change anyone else's role.
+          && request.resource.data.members.diff(resource.data.members).affectedKeys().hasOnly([request.auth.uid])
         )
       );
 

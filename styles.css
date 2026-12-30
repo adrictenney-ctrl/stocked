@@ -513,6 +513,13 @@ dialog[open] { animation: pop .22s cubic-bezier(.2, .9, .3, 1.1); }
 .dlg-text { color: var(--ink-2); padding-bottom: 12px; }
 .account { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
 .account strong { font: 700 19px var(--font-head); }
+.account p { overflow-wrap: anywhere; }
+.account-delete { margin: 0 0 10px -12px; }
+.account-delete .icon { margin-left: 0; }
+.delete-lists { list-style: none; margin: 0 0 16px; padding: 4px 14px; background: var(--danger-soft); border-radius: var(--r-s); }
+.delete-lists li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; font-size: 15px; }
+.delete-lists strong { overflow-wrap: anywhere; }
+.delete-lists span { flex: none; }
 @media (max-width: 600px) {
   dialog { width: 100%; max-width: 100%; margin: auto 0 0; border-radius: var(--r-l) var(--r-l) 0 0; max-height: 92dvh; }
   dialog[open] { animation: sheet .28s cubic-bezier(.2, .9, .3, 1); }
